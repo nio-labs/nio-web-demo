@@ -6,14 +6,19 @@ import { renderMarkdown } from "./utils/markdown";
 const {
   capabilities,
   catalog,
+  devicePref,
+  selectedLora,
   loadedModel,
   memories,
   pullProgress,
   isBusy,
   elapsedSec,
+  currentRamMb,
+  peakRamMb,
   statusText,
   errorText,
   messages,
+  switchDevicePref,
   pullAndLoad,
   unload,
   clearSession,
@@ -33,6 +38,11 @@ const pullPercent = computed(() => {
     Math.round((pullProgress.value.downloadedBytes / pullProgress.value.totalBytes) * 100)
   );
 });
+
+function formatMemory(mb: number | null): string {
+  if (mb === null) return "0 MB";
+  return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb} MB`;
+}
 
 async function onSend() {
   const text = promptInput.value;
@@ -65,6 +75,9 @@ async function onTeach() {
         <span class="pill" :class="{ ok: capabilities.opfs }">
           {{ capabilities.opfs ? "OPFS" : "IndexedDB" }}
         </span>
+        <span class="pill ok">
+          RAM {{ formatMemory(currentRamMb) }} · Peak {{ formatMemory(peakRamMb) }}
+        </span>
       </div>
     </header>
 
@@ -73,9 +86,21 @@ async function onTeach() {
         <span v-if="isBusy" class="spinner" aria-hidden="true" />
         <span>{{ statusText }}<template v-if="isBusy && elapsedSec > 0"> ({{ elapsedSec }}s)</template></span>
       </div>
-      <button v-if="loadedModel" class="btn-secondary" :disabled="isBusy" @click="unload">
-        Unload {{ loadedModel.tierId }}
-      </button>
+      <div class="status-actions">
+        <select
+          class="backend-select"
+          :value="devicePref"
+          :disabled="isBusy"
+          @change="switchDevicePref(($event.target as HTMLSelectElement).value as 'auto' | 'gpu' | 'cpu')"
+        >
+          <option value="auto">Backend: Auto</option>
+          <option value="gpu" :disabled="!capabilities?.webGpu">WebGPU (Nio)</option>
+          <option value="cpu">WASM SIMD (wllama)</option>
+        </select>
+        <button v-if="loadedModel" class="btn-secondary" :disabled="isBusy" @click="unload">
+          Unload {{ loadedModel.tierId }}
+        </button>
+      </div>
     </div>
 
     <div v-if="pullProgress" class="progress-wrap">
@@ -92,6 +117,12 @@ async function onTeach() {
     <main class="grid">
       <section class="panel">
         <h2>Model Catalog</h2>
+        <div class="lora-bar">
+          <input
+            v-model="selectedLora"
+            placeholder="Optional LoRA / Owl Folio (e.g. rust, folio-kids, finance)"
+          />
+        </div>
         <div class="catalog-list">
           <div
             v-for="item in catalog"
@@ -101,18 +132,27 @@ async function onTeach() {
           >
             <div class="card-head">
               <strong>{{ item.name }}</strong>
-              <span class="badge">{{ item.approxSizeMb }} MB</span>
+              <span class="badge">{{ formatMemory(item.approxSizeMb) }}</span>
             </div>
             <p class="desc">{{ item.description }}</p>
             <div class="card-meta">
-              <span>RAM: ~{{ item.recommendedRamMb }} MB</span>
+              <span>RAM: ~{{ formatMemory(item.recommendedRamMb) }}</span>
               <span>{{ item.preferredWebBackend }}</span>
               <span v-if="!item.mobileCompatible" class="warn">Desktop</span>
             </div>
             <button
+              v-if="loadedModel?.tierId === item.id"
+              class="btn-secondary"
+              :disabled="isBusy"
+              @click="unload"
+            >
+              Unload
+            </button>
+            <button
+              v-else
               class="btn-primary"
               :disabled="isBusy || item.artifacts.length === 0"
-              @click="pullAndLoad(item.id)"
+              @click="pullAndLoad(item.id, selectedLora || undefined)"
             >
               {{ item.installed ? "Load" : "Pull & Load" }}
             </button>

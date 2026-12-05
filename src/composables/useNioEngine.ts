@@ -2,6 +2,7 @@ import { onMounted, ref } from "vue";
 import {
   DEFAULT_WEB_CATALOG,
   NioWebEngine,
+  NioWebGpuRunner,
   type BrowserCapabilities,
   type CatalogEntry,
   type ChatTurn,
@@ -65,18 +66,26 @@ function splitThink(raw: string): { think: string; answer: string } {
 }
 
 export function useNioEngine() {
-  const devCatalog = import.meta.env.DEV
+  const GH_RELEASE_PREFIX = "https://github.com/nio-labs/nio-xs-models/releases/";
+  const useLocalGhProxy =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+  const catalogDefs = useLocalGhProxy
     ? DEFAULT_WEB_CATALOG.map((entry) => ({
         ...entry,
         artifacts: entry.artifacts.map((art) => ({
           ...art,
-          url: `/local-models/${art.filename}`,
+          url: art.url.startsWith(GH_RELEASE_PREFIX)
+            ? `/gh-models/${art.url.slice(GH_RELEASE_PREFIX.length)}`
+            : art.url,
         })),
       }))
     : DEFAULT_WEB_CATALOG;
 
   const engine = new NioWebEngine({
-    catalog: devCatalog,
+    catalog: catalogDefs,
+    webGpuRunner: new NioWebGpuRunner(),
     wasmOptions: {
       wllamaFactory: async (paths) => {
         const { Wllama } = await import("@wllama/wllama");
@@ -90,6 +99,9 @@ export function useNioEngine() {
     },
   });
 
+  const devicePref = ref<DevicePref>("gpu");
+  const selectedLora = ref<string>("");
+
   const capabilities = ref<BrowserCapabilities | null>(null);
   const catalog = ref<CatalogEntry[]>([]);
   const loadedModel = ref<LoadedModel | null>(null);
@@ -97,6 +109,8 @@ export function useNioEngine() {
   const pullProgress = ref<PullProgress | null>(null);
   const isBusy = ref(false);
   const elapsedSec = ref(0);
+  const currentRamMb = ref<number>(0);
+  const peakRamMb = ref<number>(0);
   const statusText = ref("Initializing Nio Web SDK...");
   const errorText = ref<string | null>(null);
   const messages = ref<ChatMessage[]>([]);
@@ -131,9 +145,19 @@ export function useNioEngine() {
     memories.value = await engine.memories();
   }
 
-  async function init(devicePref: DevicePref = "auto") {
+  async function switchDevicePref(pref: DevicePref) {
+    devicePref.value = pref;
+    const activeId = loadedModel.value?.tierId;
+    await engine.init("nio-web-models", pref);
+    if (activeId) {
+      await pullAndLoad(activeId);
+    }
+  }
+
+  async function init(pref: DevicePref = "gpu") {
+    devicePref.value = pref;
     errorText.value = null;
-    await engine.init("nio-web-models", devicePref);
+    await engine.init("nio-web-models", pref);
     capabilities.value = await engine.capabilities();
     await refreshCatalogAndMemories();
 
@@ -178,6 +202,7 @@ export function useNioEngine() {
       loadedModel.value = await engine.load(tierId, lora);
       await refreshCatalogAndMemories();
       persist();
+      void sampleRam();
       statusText.value = `Loaded ${loadedModel.value.tierId} on ${loadedModel.value.backend}`;
     } catch (err) {
       errorText.value = err instanceof Error ? err.message : String(err);
@@ -193,6 +218,7 @@ export function useNioEngine() {
     await engine.unload();
     loadedModel.value = null;
     persist();
+    void sampleRam();
     statusText.value = "Model unloaded.";
   }
 
@@ -276,7 +302,9 @@ export function useNioEngine() {
       if (!reactiveAssistant.content && !reactiveAssistant.answer) {
         reactiveAssistant.answer = "(stopped)";
       }
-      reactiveAssistant.meta = `${summary.tierId} · ${summary.backend} · ${tokenCount} tok · ${decodeTokPerSec} tok/s · TTFT ${ttftSec.toFixed(1)}s · total ${elapsedTotal.toFixed(1)}s`;
+      const podTag = summary.routedPod ? ` (${summary.routedPod})` : "";
+      const loraTag = summary.usedLora ? ` [+${summary.usedLora}]` : "";
+      reactiveAssistant.meta = `${summary.tierId}${podTag}${loraTag} · ${summary.backend} · ${tokenCount} tok · ${decodeTokPerSec} tok/s · TTFT ${ttftSec.toFixed(1)}s · total ${elapsedTotal.toFixed(1)}s`;
       statusText.value = `Ready — ${loadedModel.value?.tierId ?? summary.tierId}`;
       await refreshCatalogAndMemories();
       persist();
@@ -298,22 +326,80 @@ export function useNioEngine() {
     await refreshCatalogAndMemories();
   }
 
+  let ramTimer: ReturnType<typeof setInterval> | null = null;
+  let uaMemInFlight = false;
+  let lastUaHeapMb: number | null = null;
+
+  function applyRamSample(heapMb: number) {
+    const entry = loadedModel.value
+      ? catalog.value.find((c) => c.id === loadedModel.value?.tierId)
+      : undefined;
+    // Orca fleets keep only 1 pod resident at a time; approxSizeMb is total disk across 13 pods.
+    const activeResidentMb = entry
+      ? entry.family === "orca"
+        ? Math.max(0, entry.recommendedRamMb - 120)
+        : entry.approxSizeMb
+      : 0;
+    const runtimeOverheadMb = loadedModel.value ? 120 : 0;
+    const totalMb =
+      heapMb < activeResidentMb ? heapMb + activeResidentMb + runtimeOverheadMb : heapMb;
+    currentRamMb.value = totalMb;
+    peakRamMb.value = Math.max(peakRamMb.value, totalMb);
+  }
+
+  async function sampleRam() {
+    const perf = performance as Performance & {
+      measureUserAgentSpecificMemory?: () => Promise<{ bytes: number }>;
+      memory?: { usedJSHeapSize: number };
+    };
+    const syncHeapMb = perf.memory?.usedJSHeapSize
+      ? Math.round(perf.memory.usedJSHeapSize / (1024 * 1024))
+      : lastUaHeapMb ?? 0;
+    applyRamSample(syncHeapMb);
+
+    if (
+      !uaMemInFlight &&
+      typeof perf.measureUserAgentSpecificMemory === "function" &&
+      globalThis.crossOriginIsolated
+    ) {
+      uaMemInFlight = true;
+      try {
+        const res = await perf.measureUserAgentSpecificMemory();
+        lastUaHeapMb = Math.round(res.bytes / (1024 * 1024));
+        applyRamSample(lastUaHeapMb);
+      } catch {
+        // Ignore transient browser throttle
+      } finally {
+        uaMemInFlight = false;
+      }
+    }
+  }
+
   onMounted(() => {
-    void init("auto");
+    void init("gpu");
+    void sampleRam();
+    ramTimer = setInterval(() => {
+      void sampleRam();
+    }, 2000);
   });
 
   return {
     capabilities,
     catalog,
+    devicePref,
+    selectedLora,
     loadedModel,
     memories,
     pullProgress,
     isBusy,
     elapsedSec,
+    currentRamMb,
+    peakRamMb,
     statusText,
     errorText,
     messages,
     init,
+    switchDevicePref,
     pullAndLoad,
     unload,
     clearSession,
