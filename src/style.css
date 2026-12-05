@@ -209,11 +209,226 @@ select {
   border-color: #14b8a6;
 }
 
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+.btn-xs {
+  padding: 4px 8px !important;
+  font-size: 0.75rem !important;
+}
+
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #1f2937;
+  background: #0f172a;
+  cursor: pointer;
+}
+
+.session-item.active {
+  border-color: #14b8a6;
+}
+
+.session-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.session-title {
+  font-size: 0.8rem;
+  color: #e5e7eb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-meta {
+  font-size: 0.7rem;
+  color: #6b7280;
+}
+
+.session-del {
+  background: transparent;
+  border: none;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.session-del:hover {
+  color: #f87171;
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.btn-icon {
+  border: 1px solid #1f2937;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+  line-height: 1;
+  background: #0b0f17;
+  color: #5eead4;
+  cursor: pointer;
+}
+
+.btn-icon:hover {
+  border-color: #14b8a6;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 15, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  padding: 16px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 380px;
+  background: #111827;
+  border: 1px solid #14b8a6;
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.modal-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  color: #5eead4;
+}
+
+.modal-close {
+  background: transparent;
+  border: none;
+  color: #9ca3af;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  color: #f3f4f6;
+}
+
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.config-panel {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #1f2937;
+  background: #0f172a;
+  font-size: 0.8rem;
+}
+
+.config-panel summary {
+  cursor: pointer;
+  color: #5eead4;
+  font-weight: 600;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.72rem;
+  color: #9ca3af;
+}
+
+.cfg-field input,
+.cfg-field select {
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid #1f2937;
+  background: #0b0f17;
+  color: #e5e7eb;
+  font-size: 0.78rem;
+  font-family: inherit;
+}
+
+.cfg-full {
+  grid-column: 1 / -1;
+}
+
+.cfg-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: #d1d5db;
+  cursor: pointer;
+}
+
 .card-head {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   font-size: 0.85rem;
+}
+
+.tier-select {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #1f2937;
+  background: #0b0f17;
+  color: #e5e7eb;
+  font-size: 0.8rem;
+  font-family: inherit;
 }
 
 .badge {

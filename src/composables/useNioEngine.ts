@@ -1,4 +1,4 @@
-import { onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import {
   DEFAULT_WEB_CATALOG,
   NioWebEngine,
@@ -21,30 +21,86 @@ export interface ChatMessage {
   meta?: string;
 }
 
-interface PersistedSession {
-  activeTierId: string | null;
+export interface ChatSession {
+  id: string;
+  title: string;
+  tierId: string | null;
+  updatedAt: number;
   messages: ChatMessage[];
 }
 
-const SESSION_KEY = "nio_web_demo_session_v1";
-
-function loadPersistedSession(): PersistedSession {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (!raw) return { activeTierId: null, messages: [] };
-    const parsed = JSON.parse(raw) as Partial<PersistedSession>;
-    return {
-      activeTierId: typeof parsed.activeTierId === "string" ? parsed.activeTierId : null,
-      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-    };
-  } catch {
-    return { activeTierId: null, messages: [] };
-  }
+interface PersistedSessionStore {
+  activeSessionId: string;
+  sessions: ChatSession[];
 }
 
-function savePersistedSession(session: PersistedSession) {
+const LEGACY_SESSION_KEY = "nio_web_demo_session_v1";
+const SESSIONS_KEY = "nio_web_demo_sessions_v2";
+
+function makeSessionId(): string {
+  return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function deriveSessionTitle(msgs: ChatMessage[]): string {
+  const firstUser = msgs.find((m) => m.role === "user" && m.content.trim().length > 0);
+  if (!firstUser) return "New Chat";
+  const text = firstUser.content.trim().replace(/\s+/g, " ");
+  return text.length > 36 ? `${text.slice(0, 36)}...` : text;
+}
+
+function createEmptySession(tierId: string | null = null): ChatSession {
+  return {
+    id: makeSessionId(),
+    title: "New Chat",
+    tierId,
+    updatedAt: Date.now(),
+    messages: [],
+  };
+}
+
+function loadSessionStore(): PersistedSessionStore {
   try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    const rawV2 = localStorage.getItem(SESSIONS_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<PersistedSessionStore>;
+      if (Array.isArray(parsed.sessions) && parsed.sessions.length > 0) {
+        const valid = parsed.sessions.filter(
+          (s): s is ChatSession =>
+            Boolean(s && typeof s.id === "string" && Array.isArray(s.messages))
+        );
+        if (valid.length > 0) {
+          const activeId =
+            typeof parsed.activeSessionId === "string" &&
+            valid.some((s) => s.id === parsed.activeSessionId)
+              ? parsed.activeSessionId
+              : valid[0]!.id;
+          return { activeSessionId: activeId, sessions: valid };
+        }
+      }
+    }
+    const rawV1 = localStorage.getItem(LEGACY_SESSION_KEY);
+    if (rawV1) {
+      const legacy = JSON.parse(rawV1) as { activeTierId?: string | null; messages?: ChatMessage[] };
+      const msgs = Array.isArray(legacy.messages) ? legacy.messages : [];
+      const migrated: ChatSession = {
+        id: makeSessionId(),
+        title: deriveSessionTitle(msgs),
+        tierId: typeof legacy.activeTierId === "string" ? legacy.activeTierId : null,
+        updatedAt: Date.now(),
+        messages: msgs,
+      };
+      return { activeSessionId: migrated.id, sessions: [migrated] };
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  const initial = createEmptySession();
+  return { activeSessionId: initial.id, sessions: [initial] };
+}
+
+function saveSessionStore(store: PersistedSessionStore) {
+  try {
+    localStorage.setItem(SESSIONS_KEY, JSON.stringify(store));
   } catch {
     // Ignore storage quota errors
   }
@@ -102,6 +158,44 @@ export function useNioEngine() {
   const devicePref = ref<DevicePref>("gpu");
   const selectedLora = ref<string>("");
 
+  const genConfig = reactive({
+    maxTokens: 512,
+    temperature: 0.2,
+    topP: 0.9,
+    think: false,
+    verify: false,
+    retries: 3,
+    pod: "auto",
+    folio: "auto",
+    lora: "auto",
+    noScout: false,
+    useWeb: true,
+    useMemory: true,
+    verbose: false,
+  });
+
+  const modelConfigCaps = computed(() => {
+    const id = loadedModel.value?.tierId ?? "";
+    const isOrca = id.startsWith("orca-");
+    const isMink = id.startsWith("mink");
+    const isOwl = id.startsWith("owl");
+    const isCompanion = !isOrca && !isMink && !isOwl && id.length > 0;
+    const supportsThink =
+      isOrca || isMink || id === "beluga" || id === "rabbit" || id === "fox" || id === "tiger";
+    return {
+      isOrca,
+      isMink,
+      isOwl,
+      isCompanion,
+      supportsThink,
+      supportsVerify: !isOwl,
+      supportsPod: isOrca,
+      supportsFolio: isOwl,
+      supportsWeb: isOrca || isOwl,
+      supportsMemory: isMink,
+    };
+  });
+
   const capabilities = ref<BrowserCapabilities | null>(null);
   const catalog = ref<CatalogEntry[]>([]);
   const loadedModel = ref<LoadedModel | null>(null);
@@ -113,7 +207,12 @@ export function useNioEngine() {
   const peakRamMb = ref<number>(0);
   const statusText = ref("Initializing Nio Web SDK...");
   const errorText = ref<string | null>(null);
-  const messages = ref<ChatMessage[]>([]);
+  const initialStore = loadSessionStore();
+  const sessions = ref<ChatSession[]>(initialStore.sessions);
+  const activeSessionId = ref<string>(initialStore.activeSessionId);
+  const messages = ref<ChatMessage[]>(
+    initialStore.sessions.find((s) => s.id === initialStore.activeSessionId)?.messages ?? []
+  );
   let activeAbort: AbortController | null = null;
   let elapsedTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -134,9 +233,20 @@ export function useNioEngine() {
   }
 
   function persist() {
-    savePersistedSession({
-      activeTierId: loadedModel.value?.tierId ?? null,
-      messages: messages.value,
+    const idx = sessions.value.findIndex((s) => s.id === activeSessionId.value);
+    if (idx !== -1) {
+      const cur = sessions.value[idx]!;
+      sessions.value[idx] = {
+        ...cur,
+        title: deriveSessionTitle(messages.value),
+        tierId: loadedModel.value?.tierId ?? cur.tierId,
+        updatedAt: Date.now(),
+        messages: messages.value,
+      };
+    }
+    saveSessionStore({
+      activeSessionId: activeSessionId.value,
+      sessions: sessions.value,
     });
   }
 
@@ -161,12 +271,13 @@ export function useNioEngine() {
     capabilities.value = await engine.capabilities();
     await refreshCatalogAndMemories();
 
-    const saved = loadPersistedSession();
-    messages.value = saved.messages;
+    const active = sessions.value.find((s) => s.id === activeSessionId.value);
+    messages.value = active ? [...active.messages] : [];
+    const restoreTierId = active?.tierId ?? null;
 
-    if (saved.activeTierId) {
+    if (restoreTierId) {
       const installed = catalog.value.find(
-        (c) => c.id === saved.activeTierId && c.installed
+        (c) => c.id === restoreTierId && c.installed
       );
       if (installed) {
         isBusy.value = true;
@@ -222,6 +333,50 @@ export function useNioEngine() {
     statusText.value = "Model unloaded.";
   }
 
+  function createSession() {
+    if (isBusy.value) return;
+    persist();
+    const fresh = createEmptySession(loadedModel.value?.tierId ?? null);
+    sessions.value = [fresh, ...sessions.value];
+    activeSessionId.value = fresh.id;
+    messages.value = [];
+    persist();
+  }
+
+  function switchSession(id: string) {
+    if (isBusy.value || id === activeSessionId.value) return;
+    const target = sessions.value.find((s) => s.id === id);
+    if (!target) return;
+    persist();
+    activeSessionId.value = target.id;
+    messages.value = [...target.messages];
+    saveSessionStore({
+      activeSessionId: activeSessionId.value,
+      sessions: sessions.value,
+    });
+  }
+
+  function deleteSession(id: string) {
+    if (isBusy.value) return;
+    const remaining = sessions.value.filter((s) => s.id !== id);
+    if (remaining.length === 0) {
+      const fresh = createEmptySession(loadedModel.value?.tierId ?? null);
+      sessions.value = [fresh];
+      activeSessionId.value = fresh.id;
+      messages.value = [];
+    } else {
+      sessions.value = remaining;
+      if (activeSessionId.value === id) {
+        activeSessionId.value = remaining[0]!.id;
+        messages.value = [...remaining[0]!.messages];
+      }
+    }
+    saveSessionStore({
+      activeSessionId: activeSessionId.value,
+      sessions: sessions.value,
+    });
+  }
+
   function clearSession() {
     messages.value = [];
     persist();
@@ -271,9 +426,22 @@ export function useNioEngine() {
       const summary = await engine.generateStream(
         trimmed,
         {
-          temperature: opts?.temperature ?? 0.2,
-          maxTokens: opts?.maxTokens ?? 512,
-          useMemory: true,
+          temperature: opts?.temperature ?? genConfig.temperature,
+          maxTokens: opts?.maxTokens ?? genConfig.maxTokens,
+          topP: genConfig.topP,
+          think: modelConfigCaps.value.supportsThink ? genConfig.think : undefined,
+          verify: modelConfigCaps.value.supportsVerify ? genConfig.verify : false,
+          retries: genConfig.retries,
+          pod: modelConfigCaps.value.supportsPod ? genConfig.pod : undefined,
+          folio: modelConfigCaps.value.supportsFolio ? genConfig.folio : undefined,
+          lora:
+            modelConfigCaps.value.supportsMemory && genConfig.lora !== "auto"
+              ? genConfig.lora
+              : undefined,
+          noScout: modelConfigCaps.value.supportsMemory ? genConfig.noScout : undefined,
+          useWeb: modelConfigCaps.value.supportsWeb ? genConfig.useWeb : false,
+          useMemory: modelConfigCaps.value.supportsMemory ? genConfig.useMemory : false,
+          verbose: genConfig.verbose,
           history,
           signal: activeAbort.signal,
           onStage: (stage) => {
@@ -304,7 +472,9 @@ export function useNioEngine() {
       }
       const podTag = summary.routedPod ? ` (${summary.routedPod})` : "";
       const loraTag = summary.usedLora ? ` [+${summary.usedLora}]` : "";
-      reactiveAssistant.meta = `${summary.tierId}${podTag}${loraTag} · ${summary.backend} · ${tokenCount} tok · ${decodeTokPerSec} tok/s · TTFT ${ttftSec.toFixed(1)}s · total ${elapsedTotal.toFixed(1)}s`;
+      const healTag = summary.healed ? " · healed" : "";
+      const verboseTag = genConfig.verbose && genConfig.think ? " · think" : "";
+      reactiveAssistant.meta = `${summary.tierId}${podTag}${loraTag}${healTag}${verboseTag} · ${summary.backend} · ${tokenCount} tok · ${decodeTokPerSec} tok/s · TTFT ${ttftSec.toFixed(1)}s · total ${elapsedTotal.toFixed(1)}s`;
       statusText.value = `Ready — ${loadedModel.value?.tierId ?? summary.tierId}`;
       await refreshCatalogAndMemories();
       persist();
@@ -388,6 +558,8 @@ export function useNioEngine() {
     catalog,
     devicePref,
     selectedLora,
+    genConfig,
+    modelConfigCaps,
     loadedModel,
     memories,
     pullProgress,
@@ -397,11 +569,16 @@ export function useNioEngine() {
     peakRamMb,
     statusText,
     errorText,
+    sessions,
+    activeSessionId,
     messages,
     init,
     switchDevicePref,
     pullAndLoad,
     unload,
+    createSession,
+    switchSession,
+    deleteSession,
     clearSession,
     stopGeneration,
     sendPrompt,
