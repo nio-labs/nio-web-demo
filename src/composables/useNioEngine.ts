@@ -123,21 +123,27 @@ function splitThink(raw: string): { think: string; answer: string } {
 
 export function useNioEngine() {
   const GH_RELEASE_PREFIX = "https://github.com/nio-labs/nio-xs-models/releases/";
-  const useLocalGhProxy =
+  const isLocalhost =
     typeof window !== "undefined" &&
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  const envProxyBase = (import.meta.env.VITE_MODEL_PROXY_BASE as string | undefined)?.replace(/\/+$/, "");
+  const modelProxyBase = isLocalhost ? "/gh-models" : envProxyBase;
 
-  const catalogDefs = useLocalGhProxy
+  const catalogDefs = modelProxyBase
     ? DEFAULT_WEB_CATALOG.map((entry) => ({
         ...entry,
         artifacts: entry.artifacts.map((art) => ({
           ...art,
           url: art.url.startsWith(GH_RELEASE_PREFIX)
-            ? `/gh-models/${art.url.slice(GH_RELEASE_PREFIX.length)}`
+            ? `${modelProxyBase}/${art.url.slice(GH_RELEASE_PREFIX.length)}`
             : art.url,
         })),
       }))
     : DEFAULT_WEB_CATALOG;
+
+  const wasmBase = isLocalhost
+    ? "/wasm"
+    : "https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.5/esm";
 
   const engine = new NioWebEngine({
     catalog: catalogDefs,
@@ -147,9 +153,9 @@ export function useNioEngine() {
         const { Wllama } = await import("@wllama/wllama");
         return new Wllama({
           "single-thread/wllama.wasm":
-            paths["single-thread/wllama.wasm"] ?? "/wasm/single-thread/wllama.wasm",
+            paths["single-thread/wllama.wasm"] ?? `${wasmBase}/single-thread/wllama.wasm`,
           "multi-thread/wllama.wasm":
-            paths["multi-thread/wllama.wasm"] ?? "/wasm/multi-thread/wllama.wasm",
+            paths["multi-thread/wllama.wasm"] ?? `${wasmBase}/multi-thread/wllama.wasm`,
         });
       },
     },
