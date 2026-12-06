@@ -388,6 +388,33 @@ export function useNioEngine() {
     persist();
   }
 
+  async function clearCache() {
+    if (isBusy.value) return;
+    isBusy.value = true;
+    errorText.value = null;
+    try {
+      await unload();
+      if (typeof navigator !== "undefined" && navigator.storage?.getDirectory) {
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry("nio-web-models", { recursive: true }).catch(() => {});
+      }
+      if (typeof indexedDB !== "undefined") {
+        await new Promise<void>((resolve) => {
+          const req = indexedDB.deleteDatabase("nio-web-models");
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+        });
+      }
+      await refreshCatalogAndMemories();
+      statusText.value = "Cleared cached models";
+    } catch (err) {
+      errorText.value = err instanceof Error ? err.message : String(err);
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
   function stopGeneration() {
     activeAbort?.abort();
     activeAbort = null;
@@ -582,6 +609,7 @@ export function useNioEngine() {
     switchDevicePref,
     pullAndLoad,
     unload,
+    clearCache,
     createSession,
     switchSession,
     deleteSession,

@@ -26,6 +26,7 @@ const {
   switchDevicePref,
   pullAndLoad,
   unload,
+  clearCache,
   createSession,
   switchSession,
   deleteSession,
@@ -172,6 +173,9 @@ async function onTeach() {
         <span class="pill" :class="{ ok: capabilities.opfs }">
           {{ capabilities.opfs ? "OPFS" : "IndexedDB" }}
         </span>
+        <span v-if="loadedModel" class="pill ok">
+          Active: {{ loadedModel.backend.toUpperCase() }}
+        </span>
         <span class="pill ok">
           RAM {{ formatMemory(currentRamMb) }} · Peak {{ formatMemory(peakRamMb) }}
         </span>
@@ -196,6 +200,9 @@ async function onTeach() {
         </select>
         <button v-if="loadedModel" class="btn-secondary" :disabled="isBusy" @click="unload">
           Unload {{ loadedModel.tierId }}
+        </button>
+        <button class="btn-secondary" :disabled="isBusy" title="Delete cached models from OPFS/IndexedDB" @click="clearCache">
+          Clear Cache
         </button>
       </div>
     </div>
