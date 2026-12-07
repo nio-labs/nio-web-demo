@@ -161,7 +161,7 @@ export function useNioEngine() {
     },
   });
 
-  const devicePref = ref<DevicePref>("gpu");
+  const devicePref = ref<DevicePref>("auto");
   const selectedLora = ref<string>("");
 
   const genConfig = reactive({
@@ -270,11 +270,15 @@ export function useNioEngine() {
     }
   }
 
-  async function init(pref: DevicePref = "gpu") {
-    devicePref.value = pref;
+  async function init(pref?: DevicePref) {
     errorText.value = null;
-    await engine.init("nio-web-models", pref);
-    capabilities.value = await engine.capabilities();
+    await engine.init("nio-web-models", pref ?? "auto");
+    const caps = await engine.capabilities();
+    capabilities.value = caps;
+    const resolvedPref: DevicePref =
+      pref === "cpu" ? "cpu" : caps.webGpu ? "gpu" : "auto";
+    await engine.init("nio-web-models", resolvedPref);
+    devicePref.value = resolvedPref;
     await refreshCatalogAndMemories();
 
     const active = sessions.value.find((s) => s.id === activeSessionId.value);
@@ -459,7 +463,11 @@ export function useNioEngine() {
       const summary = await engine.generateStream(
         trimmed,
         {
-          temperature: opts?.temperature ?? genConfig.temperature,
+          temperature:
+            opts?.temperature ??
+            (modelConfigCaps.value.isOwl && genConfig.temperature === 0.2
+              ? undefined
+              : genConfig.temperature),
           maxTokens: opts?.maxTokens ?? genConfig.maxTokens,
           topP: genConfig.topP,
           think: modelConfigCaps.value.supportsThink ? genConfig.think : undefined,
@@ -579,7 +587,7 @@ export function useNioEngine() {
   }
 
   onMounted(() => {
-    void init("gpu");
+    void init();
     void sampleRam();
     ramTimer = setInterval(() => {
       void sampleRam();

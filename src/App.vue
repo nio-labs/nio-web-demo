@@ -129,6 +129,23 @@ async function openConfigFor(tierId: string) {
   configOpen.value = true;
 }
 
+const webGpuTooltip = computed(() => {
+  const caps = capabilities.value;
+  if (!caps) return "";
+  if (caps.webGpu) return "WebGPU adapter ready";
+  const reason = (caps as { webGpuReason?: string }).webGpuReason;
+  switch (reason) {
+    case "insecure-context":
+      return "WebGPU requires https:// or http://localhost / http://127.0.0.1";
+    case "no-navigator-gpu":
+      return "navigator.gpu not exposed by this browser";
+    case "no-adapter":
+      return "navigator.gpu.requestAdapter() returned null — enable WebGPU + Vulkan in browser flags (e.g. brave://flags)";
+    default:
+      return "WebGPU unavailable; falling back to WASM SIMD";
+  }
+});
+
 const pullPercent = computed(() => {
   if (!pullProgress.value || !pullProgress.value.totalBytes) return 0;
   return Math.min(
@@ -164,7 +181,7 @@ async function onTeach() {
       </div>
       <div v-if="capabilities" class="caps">
         <span class="pill" :class="{ ok: capabilities.wasmSimd }">WASM SIMD</span>
-        <span class="pill" :class="{ ok: capabilities.webGpu }">
+        <span class="pill" :class="{ ok: capabilities.webGpu }" :title="webGpuTooltip">
           WebGPU {{ capabilities.webGpu ? "On" : "Off" }}
         </span>
         <span class="pill" :class="{ ok: capabilities.crossOriginIsolated }">
