@@ -44,27 +44,30 @@ const selectedTierByGroup = reactive<Record<string, string>>({
   orca: "orca-mini",
   mink: "mink-1.5b",
   owl: "owl",
+  rhino: "rhino-flash",
   companion: "cheetah",
   lora: "mink_loras",
 });
 
-function groupKeyForEntry(entry: CatalogEntry): "orca" | "mink" | "owl" | "companion" | "lora" {
+function groupKeyForEntry(entry: CatalogEntry): "orca" | "mink" | "owl" | "rhino" | "companion" | "lora" {
   if (entry.family === "orca") return "orca";
   if (entry.family === "mink") return "mink";
   if (entry.family === "owl" || entry.id === "owl-folios") return "owl";
+  if (entry.family === "rhino") return "rhino";
   if (entry.family === "companion") return "companion";
   return "lora";
 }
 
 const groupedCatalog = computed(() => {
   const groups: Array<{
-    key: "orca" | "mink" | "owl" | "companion" | "lora";
+    key: "orca" | "mink" | "owl" | "rhino" | "companion" | "lora";
     label: string;
     items: CatalogEntry[];
   }> = [
     { key: "orca", label: "Orca", items: catalog.value.filter((c) => groupKeyForEntry(c) === "orca") },
     { key: "mink", label: "Mink", items: catalog.value.filter((c) => groupKeyForEntry(c) === "mink") },
     { key: "owl", label: "Owl", items: catalog.value.filter((c) => groupKeyForEntry(c) === "owl") },
+    { key: "rhino", label: "Rhino", items: catalog.value.filter((c) => groupKeyForEntry(c) === "rhino") },
     {
       key: "companion",
       label: "Companions",
@@ -108,13 +111,15 @@ const activeConfigCaps = computed(() => {
   const isOrca = id.startsWith("orca-");
   const isMink = id.startsWith("mink");
   const isOwl = id.startsWith("owl");
+  const isRhino = id.startsWith("rhino");
   const supportsThink =
-    isOrca || isMink || id === "beluga" || id === "rabbit" || id === "fox" || id === "tiger";
+    isOrca || isMink || isRhino || id === "beluga" || id === "rabbit" || id === "fox" || id === "tiger";
   return {
     isOrca,
     isMink,
     isOwl,
-    isCompanion: !isOrca && !isMink && !isOwl,
+    isRhino,
+    isCompanion: !isOrca && !isMink && !isOwl && !isRhino,
     supportsThink,
     supportsVerify: !isOwl,
     supportsPod: isOrca,

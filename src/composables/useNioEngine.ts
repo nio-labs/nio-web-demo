@@ -185,13 +185,21 @@ export function useNioEngine() {
     const isOrca = id.startsWith("orca-");
     const isMink = id.startsWith("mink");
     const isOwl = id.startsWith("owl");
-    const isCompanion = !isOrca && !isMink && !isOwl && id.length > 0;
+    const isRhino = id.startsWith("rhino");
+    const isCompanion = !isOrca && !isMink && !isOwl && !isRhino && id.length > 0;
     const supportsThink =
-      isOrca || isMink || id === "beluga" || id === "rabbit" || id === "fox" || id === "tiger";
+      isOrca ||
+      isMink ||
+      isRhino ||
+      id === "beluga" ||
+      id === "rabbit" ||
+      id === "fox" ||
+      id === "tiger";
     return {
       isOrca,
       isMink,
       isOwl,
+      isRhino,
       isCompanion,
       supportsThink,
       supportsVerify: !isOwl,
@@ -545,9 +553,9 @@ export function useNioEngine() {
     const entry = loadedModel.value
       ? catalog.value.find((c) => c.id === loadedModel.value?.tierId)
       : undefined;
-    // Orca fleets keep only 1 pod resident at a time; approxSizeMb is total disk across 13 pods.
+    // Orca/Rhino fleets keep active pods/herds resident rather than all specialists at once.
     const activeResidentMb = entry
-      ? entry.family === "orca"
+      ? entry.family === "orca" || entry.family === "rhino"
         ? Math.max(0, entry.recommendedRamMb - 120)
         : entry.approxSizeMb
       : 0;
